@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import shlex
 import subprocess
 import time
 
@@ -137,6 +138,50 @@ def get_avd_abi():
     return f'{img_tag}/{SYS_IMG}'
 
 
+def get_emulator_cpu_cores(default_cores: int = 4) -> int:
+    """Return a positive emulator CPU core count from CPU_CORES."""
+    cores = get_env_int('CPU_CORES', default_cores)
+    if cores <= 0:
+        logger.warning(f"Non-positive CPU_CORES value: {cores}, using default: {default_cores}")
+        return default_cores
+    return cores
+
+
+def update_avd_config(config_path: str, updates: dict, replacements: dict):
+    """Update AVD config.ini in place without introducing duplicate keys."""
+    with open(config_path, 'r') as fi:
+        lines = fi.readlines()
+
+    seen_keys = set()
+    updated_lines = []
+    for raw_line in lines:
+        stripped = raw_line.strip()
+        if '=' in stripped and not stripped.startswith('#'):
+            key, val = stripped.split('=', 1)
+            key = key.strip()
+            val = val.strip()
+            if key in updates:
+                if key in seen_keys:
+                    continue
+                seen_keys.add(key)
+                updated_lines.append(f'{key}={updates[key]}\n')
+                continue
+            if key in replacements and val in replacements[key]:
+                updated_lines.append(f'{key}={replacements[key][val]}\n')
+                continue
+        updated_lines.append(raw_line)
+
+    if updated_lines and not updated_lines[-1].endswith('\n'):
+        updated_lines[-1] += '\n'
+
+    for key, val in updates.items():
+        if key not in seen_keys:
+            updated_lines.append(f'{key}={val}\n')
+
+    with open(config_path, 'w') as fi:
+        fi.writelines(updated_lines)
+
+
 def prepare_avd(device: str, avd_name: str, dp_size: str):
     """
     Create and run android virtual device.
@@ -171,42 +216,32 @@ def prepare_avd(device: str, avd_name: str, dp_size: str):
     skin_path = '/'.join([ANDROID_HOME, 'devices', 'skins', skin_name])
     config_path = '/'.join([avd_path, 'config.ini'])
     ram_size = os.getenv('RAM', '8192m')
-    with open(config_path, 'a') as file:
-        file.write('skin.path={sp}'.format(sp=skin_path))
-        logger.info('Skin was added in config.ini')
-        file.write('\ndisk.dataPartition.size={dp}'.format(dp=dp_size))
-        file.write('\nhw.ramSize={ram}'.format(ram=ram_size))
-        file.write('\nhw.audioOutput=no')
-        # file.write('\nhw.gsmModem=no')
-        file.write('\nhw.sensors.light=no')
-        file.write('\nhw.sensors.pressure=no')
-        file.write('\nhw.sensors.humidity=no')
-        file.write('\nhw.sensors.magnetic_field=no')
-        file.write('\nhw.sensors.magnetic_field_uncalibrated=no')
-        file.write('\nhw.sensors.gyroscope_uncalibrated=no')
-        file.write('\nhw.sensors.temperature=no')
-        file.write('\nhw.sensors.hinge=no')
-    with open(config_path, 'r') as fi:
-        lines = fi.readlines()
-    with open(config_path, 'w') as fi:
-        for line in lines:
-            if 'hw.audioInput=yes' in line:
-                line = line.replace('hw.audioInput=yes', 'hw.audioInput=no')
-            elif 'hw.battery=yes' in line:
-                line = line.replace('hw.battery=yes', 'hw.battery=no')
-            # elif 'hw.gps=yes' in line:
-            #     line = line.replace('hw.gps=yes', 'hw.gps=no')
-            elif 'hw.sdCard=yes' in line:
-                line = line.replace('hw.sdCard=yes', 'hw.sdCard=no')
-            # elif 'hw.accelerometer=yes' in line:
-            #     line = line.replace('hw.accelerometer=yes', 'hw.accelerometer=no')
-            elif 'hw.sensors.orientation=yes' in line:
-                line = line.replace('hw.sensors.orientation=yes', 'hw.sensors.orientation=no')
-            elif 'hw.sensors.proximity=yes' in line:
-                line = line.replace('hw.sensors.proximity=yes', 'hw.sensors.proximity=no')
-            elif 'hw.lcd.density=480' in line:
-                line = line.replace('hw.lcd.density=480', 'hw.lcd.density=420')
-            fi.write(line)
+    cpu_cores = get_emulator_cpu_cores()
+    updates = {
+        'skin.path': skin_path,
+        'disk.dataPartition.size': dp_size,
+        'hw.ramSize': ram_size,
+        'hw.cpu.ncore': str(cpu_cores),
+        'hw.audioOutput': 'no',
+        'hw.sensors.light': 'no',
+        'hw.sensors.pressure': 'no',
+        'hw.sensors.humidity': 'no',
+        'hw.sensors.magnetic_field': 'no',
+        'hw.sensors.magnetic_field_uncalibrated': 'no',
+        'hw.sensors.gyroscope_uncalibrated': 'no',
+        'hw.sensors.temperature': 'no',
+        'hw.sensors.hinge': 'no',
+    }
+    replacements = {
+        'hw.audioInput': {'yes': 'no'},
+        'hw.battery': {'yes': 'no'},
+        'hw.sdCard': {'yes': 'no'},
+        'hw.sensors.orientation': {'yes': 'no'},
+        'hw.sensors.proximity': {'yes': 'no'},
+        'hw.lcd.density': {'480': '420'},
+    }
+    update_avd_config(config_path, updates, replacements)
+    logger.info('Updated config.ini with skin, ram=%s, cpu_cores=%s', ram_size, cpu_cores)
 
 
 def appium_run(avd_name: str):
@@ -320,11 +355,45 @@ def create_node_config(avd_name: str, browser_name: str, appium_host: str, appiu
         cf.write(json.dumps(config))
 
 
+def build_emulator_command(avd_name: str, port: str, memory: str, dp_size: str,
+                           is_first_run: bool, custom_args: str = '') -> list:
+    """Build emulator argv without duplicating -gpu/-cores/-verbose from EMULATOR_ARGS."""
+    custom_tokens = shlex.split(custom_args) if custom_args else []
+    gpu_mode = os.getenv('GPU_MODE', 'auto')
+    cpu_cores = get_emulator_cpu_cores()
+    verbose = convert_str_to_bool(str(os.getenv('EMULATOR_VERBOSE', False)))
+
+    cmd_args = [
+        'emulator/emulator',
+        f'@{avd_name}',
+        '-port', str(port),
+        '-timezone', 'Asia/Shanghai',
+        '-no-boot-anim',
+        '-accel', 'on',
+    ]
+    if '-gpu' not in custom_tokens:
+        cmd_args.extend(['-gpu', gpu_mode])
+    if '-cores' not in custom_tokens:
+        cmd_args.extend(['-cores', str(cpu_cores)])
+    if is_first_run:
+        cmd_args.append('-wipe-data')
+    cmd_args.extend([
+        '-writable-system',
+        '-memory', str(memory),
+        '-partition-size', str(dp_size),
+        '-dns-server', '10.32.51.10,10.32.51.12',
+    ])
+    if verbose and '-verbose' not in custom_tokens:
+        cmd_args.append('-verbose')
+    cmd_args.extend(custom_tokens)
+    return cmd_args
+
+
 def run():
     """Run app."""
     device = os.getenv('DEVICE', 'Nexus 5')
     logger.info('Device: {device}'.format(device=device))
-    custom_args=os.getenv('EMULATOR_ARGS', '')
+    custom_args = os.getenv('EMULATOR_ARGS', '')
     logger.info('Custom Args: {custom_args}'.format(custom_args=custom_args))
 
     avd_name = os.getenv('AVD_NAME', '{device}_{version}'.format(device=device.replace(' ', '_').lower(), version=ANDROID_VERSION))
@@ -339,31 +408,22 @@ def run():
         prepare_avd(device, avd_name, dp_size)
 
     logger.info('Run emulator...')
-
     if is_first_run:
         logger.info('Emulator was not previously initialized. Preparing a new one...')
-        port = get_env_port_from_udid()
-        cmd = 'emulator/emulator @{name} -port {port} -timezone Asia/Shanghai -no-boot-anim -gpu auto ' \
-              '-accel on -wipe-data -writable-system -memory {memory} -partition-size {dp_size} ' \
-              '-dns-server 10.32.51.10,10.32.51.12 -verbose {custom_args}'\
-            .format(name=avd_name, port=port, memory=memory, dp_size=dp_size, custom_args=custom_args)
-        logger.info('command: {cmd}'.format(cmd=cmd))
     else:
         logger.info('Using previously initialized AVD...')
-        port = get_env_port_from_udid()
-        cmd = 'emulator/emulator @{name} -port {port} -timezone Asia/Shanghai -no-boot-anim -gpu auto ' \
-              '-accel on -verbose -writable-system -memory {memory} -partition-size {dp_size} ' \
-              '-dns-server 10.32.51.10,10.32.51.12 {custom_args}' \
-            .format(name=avd_name, port=port, memory=memory, dp_size=dp_size, custom_args=custom_args)
-        logger.info('command: {cmd}'.format(cmd=cmd))
+
+    port = get_env_port_from_udid()
+    cmd_args = build_emulator_command(avd_name, port, memory, dp_size, is_first_run, custom_args)
+    logger.info('command: {cmd}'.format(cmd=' '.join(shlex.quote(arg) for arg in cmd_args)))
 
     appium = convert_str_to_bool(str(os.getenv('APPIUM', False)))
     if appium:
-        subprocess.Popen(cmd.split())
+        subprocess.Popen(cmd_args)
         logger.info('Run appium server...')
         appium_run(avd_name)
     else:
-        result = subprocess.Popen(cmd.split(), stdout=subprocess.PIPE).communicate()
+        subprocess.Popen(cmd_args, stdout=subprocess.PIPE).communicate()
 
 
 if __name__ == '__main__':

@@ -30,7 +30,10 @@ class TestApp(TestCase):
     def tearDown(self):
         """Clean up test environment variables."""
         # Clean up environment variables
-        test_env_vars = ['UDID', 'APPIUM', 'RELAXED_SECURITY']
+        test_env_vars = [
+            'UDID', 'APPIUM', 'RELAXED_SECURITY',
+            'CPU_CORES', 'GPU_MODE', 'EMULATOR_VERBOSE', 'EMULATOR_ARGS',
+        ]
         for var in test_env_vars:
             if var in os.environ:
                 del os.environ[var]
@@ -170,3 +173,30 @@ class TestApp(TestCase):
             app.run()
             self.assertFalse(app.is_initialized('Nexus 5'))
             self.assertTrue(mocked_prepare_avd.called)
+
+    def test_build_emulator_command_defaults(self):
+        cmd = app.build_emulator_command('Pixel-4730', '5554', '8192', '16384', is_first_run=True)
+        self.assertIn('-gpu', cmd)
+        self.assertEqual(cmd[cmd.index('-gpu') + 1], 'auto')
+        self.assertIn('-cores', cmd)
+        self.assertEqual(cmd[cmd.index('-cores') + 1], '4')
+        self.assertIn('-wipe-data', cmd)
+        self.assertNotIn('-verbose', cmd)
+
+    def test_build_emulator_command_respects_custom_args_without_duplicates(self):
+        os.environ['CPU_CORES'] = '6'
+        os.environ['EMULATOR_VERBOSE'] = 'true'
+        cmd = app.build_emulator_command(
+            'Pixel-4730', '5554', '8192', '16384', is_first_run=False,
+            custom_args='-gpu swiftshader -cores 3',
+        )
+        self.assertEqual(cmd.count('-gpu'), 1)
+        self.assertEqual(cmd[cmd.index('-gpu') + 1], 'swiftshader')
+        self.assertEqual(cmd.count('-cores'), 1)
+        self.assertEqual(cmd[cmd.index('-cores') + 1], '3')
+        self.assertNotIn('-wipe-data', cmd)
+        self.assertIn('-verbose', cmd)
+
+    def test_get_emulator_cpu_cores_falls_back_on_non_positive(self):
+        os.environ['CPU_CORES'] = '0'
+        self.assertEqual(app.get_emulator_cpu_cores(), 4)

@@ -100,6 +100,32 @@ class TestUtilsSh(TestCase):
         pkill_calls = self.pkill_calls_file.read_text() if self.pkill_calls_file.exists() else ""
         self.assertIn("-f appium -p 4732", pkill_calls)
 
+    def test_botman_team_silences_curl_progress_and_body(self):
+        result = self._run_utils_function('botman_team "hello"')
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        curl_calls = self.calls_file.read_text()
+        self.assertIn("-sS -o /dev/null", curl_calls)
+
+    def test_disable_animations_sets_all_three_scales_to_zero(self):
+        adb_calls_file = self.tmp_path / "adb_calls.log"
+        (self.stubs_dir / "adb").write_text(dedent("""\
+            #!/bin/bash
+            echo "$*" >> "$ADB_CALLS"
+        """))
+        (self.stubs_dir / "adb").chmod(0o755)
+
+        result = self._run_utils_function(
+            "disable_animations",
+            env_overrides={"ADB_CALLS": str(adb_calls_file)},
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        adb_calls = adb_calls_file.read_text()
+        self.assertIn("shell settings put global window_animation_scale 0", adb_calls)
+        self.assertIn("shell settings put global transition_animation_scale 0", adb_calls)
+        self.assertIn("shell settings put global animator_duration_scale 0", adb_calls)
+
     def _run_utils_function(self, command, env_overrides=None):
         prelude = UTILS_SH.read_text().split("\nbotman_team start emulator:", 1)[0]
         env = os.environ.copy()

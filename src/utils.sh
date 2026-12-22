@@ -443,17 +443,24 @@ function exec_remote_cmd() {
 
 TOKEN=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJlbWFpbCI6InN3YWluLnpoZW5nQHJpbmdjZW50cmFsLmNvbSIsInNlcnZpY2UiOiJzd2Fpbi56aGVuZyIsInJvbGUiOiJST0xFX1VTRVIiLCJpYXQiOjE2NTA4Njg5MTcsImV4cCI6MTk2NjIyODkxN30.ZGy1aqx6e8yGMMqmiOkRuB1Rf44Y5vkLkVIURMmSRXA
 function botman_user() {
-  curl -X POST "https://botman.int.rclabenv.com/v2/user/message" \
+  curl -sS -o /dev/null -X POST "https://botman.int.rclabenv.com/v2/user/message" \
     -H "Authorization: Bearer $TOKEN" \
     -H "content-type: application/json" \
     -d "{ \"email\": \"swain.zheng@ringcentral.com\", \"message\": \"$(date "+%F %T")  $*\" }"
 }
 
 function botman_team() {
-    curl -X POST "https://botman.int.rclabenv.com/v2/team/message" \
+  curl -sS -o /dev/null -X POST "https://botman.int.rclabenv.com/v2/team/message" \
     -H "Authorization: Bearer $TOKEN" \
     -H "content-type: application/json" \
     -d "{ \"mentionList\": [\"swain.zheng@ringcentral.com\"], \"teamName\": \"Emulator$(cut -d'.' -f4 <<<$HOST_IP)\", \"message\": \"$(date "+%F %T")  $*\" }"
+}
+
+function disable_animations() {
+  adb shell settings put global window_animation_scale 0
+  adb shell settings put global transition_animation_scale 0
+  adb shell settings put global animator_duration_scale 0
+  echo "$(date "+%F %T") disabled system animations"
 }
 
 function replaceNoVncPython() {
@@ -462,6 +469,7 @@ function replaceNoVncPython() {
 
 botman_team start emulator: $HOST_IP:$TARGET_PORT $UDID
 wait_emulator_to_be_ready
+disable_animations
 #change_language_if_needed
 #sleep 1
 #enable_proxy_if_needed
