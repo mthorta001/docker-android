@@ -24,6 +24,11 @@ ARG APP_RELEASE_VERSION=1.5-p0
 ARG EMULATOR_VERSION=36.6.11
 ARG EMULATOR_BUILD_ID=15507667
 ARG EMULATOR_SHA256=1eade4cf2df6ea8eeead4902c635897ba12aaa32aac4389eaae0fdb498a5b830
+ARG NODE_VERSION=20.19.6
+ARG APPIUM_VERSION=3.4.2
+ARG UIAUTOMATOR2_DRIVER_VERSION=7.5.1
+ARG IMAGES_PLUGIN_VERSION=5.0.0
+ARG RELAXED_CAPS_PLUGIN_VERSION=3.0.0
 
 #======================
 # Environment Variables
@@ -43,6 +48,7 @@ ENV ANDROID_VERSION=$ANDROID_VERSION \
     GA_API_VERSION="1" \
     APP_RELEASE_VERSION=$APP_RELEASE_VERSION \
     APP_TYPE=Emulator \
+    APPIUM_VERSION=$APPIUM_VERSION \
     JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 \
     DISPLAY=:0 \
     SCREEN=0 \
@@ -158,6 +164,43 @@ RUN set -ex && \
     # Clean Android SDK cache
     find /root -name "*.log" -delete 2>/dev/null || true && \
     find /root -name "*.tmp" -delete 2>/dev/null || true
+
+#================================================
+# Upgrade Node.js, Appium, UiAutomator2 and plugins
+#================================================
+RUN set -eux && \
+    rm -rf /root/.appium \
+           /usr/lib/node_modules/appium \
+           /usr/lib/node_modules/npm \
+           /usr/bin/appium \
+           /usr/bin/node \
+           /usr/bin/npm \
+           /usr/bin/npx && \
+    wget -nv -O /tmp/node.tar.gz "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.gz" && \
+    wget -nv -O /tmp/SHASUMS256.txt "https://nodejs.org/dist/v${NODE_VERSION}/SHASUMS256.txt" && \
+    EXPECTED_SHA="$(awk -v f="node-v${NODE_VERSION}-linux-x64.tar.gz" '$2 == f {print $1}' /tmp/SHASUMS256.txt)" && \
+    test -n "${EXPECTED_SHA}" && \
+    echo "${EXPECTED_SHA}  /tmp/node.tar.gz" | sha256sum --check --status && \
+    tar -xzf /tmp/node.tar.gz -C /usr/local --strip-components=1 --exclude='README.md' --exclude='LICENSE' --exclude='CHANGELOG.md' && \
+    ln -sf /usr/local/bin/node /usr/bin/node && \
+    ln -sf /usr/local/bin/npm /usr/bin/npm && \
+    ln -sf /usr/local/bin/npx /usr/bin/npx && \
+    hash -r && \
+    rm -f /tmp/node.tar.gz /tmp/SHASUMS256.txt && \
+    npm install -g "appium@${APPIUM_VERSION}" && \
+    ln -sf /usr/local/bin/appium /usr/bin/appium && \
+    hash -r && \
+    appium driver install "uiautomator2@${UIAUTOMATOR2_DRIVER_VERSION}" && \
+    appium plugin install "images@${IMAGES_PLUGIN_VERSION}" && \
+    appium plugin install "relaxed-caps@${RELAXED_CAPS_PLUGIN_VERSION}" && \
+    node -v | grep -Fx "v${NODE_VERSION}" && \
+    appium -v | grep -Fx "${APPIUM_VERSION}" && \
+    node -e "const fs=require('fs'); const d=JSON.parse(fs.readFileSync('/root/.appium/node_modules/appium-uiautomator2-driver/package.json','utf8')); if(d.version!=='${UIAUTOMATOR2_DRIVER_VERSION}') throw new Error('Unexpected driver version: '+d.version); const s=JSON.parse(fs.readFileSync('/root/.appium/node_modules/appium-uiautomator2-driver/node_modules/appium-uiautomator2-server/package.json','utf8')); if(Number(s.version.split('.')[0])<10) throw new Error('Unexpected uiautomator2-server version: '+s.version); console.log('uiautomator2-server:', s.version); const b=JSON.parse(fs.readFileSync('/usr/local/lib/node_modules/appium/node_modules/@appium/base-driver/package.json','utf8')); console.log('base-driver:', b.version);" && \
+    npm cache clean --force && \
+    rm -rf /root/.npm \
+           /usr/local/share/doc \
+           /usr/local/share/man \
+           /tmp/*
 
 #================================================
 # Add configuration files and setup
