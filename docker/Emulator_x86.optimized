@@ -193,8 +193,10 @@ RUN set -eux && \
     appium driver install "uiautomator2@${UIAUTOMATOR2_DRIVER_VERSION}" && \
     appium plugin install "images@${IMAGES_PLUGIN_VERSION}" && \
     appium plugin install "relaxed-caps@${RELAXED_CAPS_PLUGIN_VERSION}" && \
+    ln -sf /usr/local/lib/node_modules/appium /root/.appium/node_modules/appium && \
     node -v | grep -Fx "v${NODE_VERSION}" && \
     appium -v | grep -Fx "${APPIUM_VERSION}" && \
+    node --input-type=module -e "import '/root/.appium/node_modules/@appium/relaxed-caps-plugin/build/lib/plugin.js'; console.log('relaxed-caps plugin import ok');" && \
     node -e "const fs=require('fs'); const d=JSON.parse(fs.readFileSync('/root/.appium/node_modules/appium-uiautomator2-driver/package.json','utf8')); if(d.version!=='${UIAUTOMATOR2_DRIVER_VERSION}') throw new Error('Unexpected driver version: '+d.version); const s=JSON.parse(fs.readFileSync('/root/.appium/node_modules/appium-uiautomator2-driver/node_modules/appium-uiautomator2-server/package.json','utf8')); if(Number(s.version.split('.')[0])<10) throw new Error('Unexpected uiautomator2-server version: '+s.version); console.log('uiautomator2-server:', s.version); const b=JSON.parse(fs.readFileSync('/usr/local/lib/node_modules/appium/node_modules/@appium/base-driver/package.json','utf8')); console.log('base-driver:', b.version);" && \
     npm cache clean --force && \
     rm -rf /root/.npm \
